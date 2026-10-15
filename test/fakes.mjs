@@ -48,6 +48,14 @@ export function fakeChrome() {
       restore: record('sessions.restore', { tab: {} }),
       onChanged: fakeEvent(),
     },
+    tabs: {
+      query: record('tabs.query', [{ id: 1, url: 'https://example.com/' }]),
+      onCreated: fakeEvent(),
+      onUpdated: fakeEvent(),
+      onRemoved: fakeEvent(),
+      onActivated: fakeEvent(),
+      onMoved: fakeEvent(),
+    },
     runtime: {
       onMessageExternal: fakeEvent(),
       onConnectExternal: fakeEvent(),

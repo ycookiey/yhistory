@@ -11,12 +11,18 @@ export const methodTable = (api) => ({
   'sessions.getRecentlyClosed': (params) => api.sessions.getRecentlyClosed(params),
   'sessions.getDevices': (params) => api.sessions.getDevices(params),
   'sessions.restore': (params) => api.sessions.restore(params?.sessionId),
+  'tabs.query': (params) => api.tabs.query(params ?? {}),
 });
 
 export const eventTable = (api) => ({
   'history.onVisited': api.history.onVisited,
   'history.onVisitRemoved': api.history.onVisitRemoved,
   'sessions.onChanged': api.sessions.onChanged,
+  'tabs.onCreated': api.tabs.onCreated,
+  'tabs.onUpdated': api.tabs.onUpdated,
+  'tabs.onRemoved': api.tabs.onRemoved,
+  'tabs.onActivated': api.tabs.onActivated,
+  'tabs.onMoved': api.tabs.onMoved,
 });
 
 const PATTERN_RE = /^(\*|https?):\/\/(\*|(?:\*\.)?[^/:*]+)(?::(\d+|\*))?\//;
@@ -105,9 +111,10 @@ export function createBridge({ api, patterns, version }) {
       });
     });
 
+    // `data` is the first listener argument; `args` carries all of them (tabs events pass several).
     for (const [name, event] of Object.entries(events)) {
-      event.addListener((data) => {
-        for (const port of ports) post(port, { event: name, data });
+      event.addListener((...args) => {
+        for (const port of ports) post(port, { event: name, data: args[0], args });
       });
     }
   }

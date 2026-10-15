@@ -58,7 +58,7 @@ export function createClient({ extensionId, onEvent, onState, runtime = globalTh
     port = p;
     p.onMessage.addListener((msg) => {
       if (msg?.event) {
-        onEvent?.(msg.event, msg.data);
+        onEvent?.(msg.event, msg.data, msg.args);
         return;
       }
       const entry = pending.get(msg?.id);

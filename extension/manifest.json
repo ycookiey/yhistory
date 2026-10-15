@@ -1,13 +1,14 @@
 {
   "manifest_version": 3,
   "name": "yhistory",
-  "version": "1.0.0",
-  "description": "Lets the yhistory site read browser history and recently closed tabs.",
+  "version": "1.1.0",
+  "description": "Lets the yhistory site read browser history, recently closed tabs and open tabs.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArGwzp+jNxuTT0GcB/2mIcW87KOLCT8/bRx1RLlDxzNxwwwIAmDypnii9toByKMDx+MWWONF6552hX9spS2bpOx4bkf3wGxq8DmDzRAKdIEpRWwQ+xpquH+1QWdaGwTV2JK+bEAFhThDJj3mf1/ZTMnpGbH4AwaGhSUE3VJmiYG8AI39J4Qur259k18o5wtBAaVKMMFomHJK33/S55BIrU9LrMBXa9+3vd7cKsskzLl/XarN1Y5PXsbjmYsS+P/j7h6Va4jm1SlrXdEWGkx9X/RtB7mJQw7H8MvMIiKkkqKEgHuXQGnRlWCxNHKLkaPyxLtBO2lB4NznQjW0bajIC4QIDAQAB",
   "permissions": [
     "history",
     "sessions",
-    "favicon"
+    "favicon",
+    "tabs"
   ],
   "background": {
     "service_worker": "sw.js",

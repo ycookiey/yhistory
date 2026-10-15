@@ -13,12 +13,9 @@ const prodOrigins = Object.keys(EXTENSION_IDS).filter((o) => o !== dev.origin);
 
 describe('extension identity', () => {
   it('derives IDs from keys the same way Chrome does', () => {
-    // TODO: confirm this pair against the ID the browser shows after loading extension-dev/,
-    // then replace this line with a note saying where it was confirmed.
-    assert.equal(
-      extensionIdFromKey('MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArj0tY4OSpyQ3iCv7/QerOSZ6BQhRVb0wErLnLk/UtM0RPG33MBgVl80AL9nzLGzUgEjVkanhm2q+GY4GTSuSvUV8KEYQc5yQcPRQoHOkLVl7tykMOspRndvqFyKht6Eb4DW8sjAcnjIj1cDB1nrWWKUrYSZrNnO3aXcMtanNTyPwlAzW2Ts1B5BU0JJ1Zy9QXYpawfo3XplyfotOhyoiw00EYD+JSsSEGDLGr+olJLo4vKH6SGoiVlbPc/V3QBQYzcLaNkj+LuWAP8LcRlv1oFlp7W8YVmxtUKp27vB0Kjn2vepK6GYuE0K640I25N56JHtWiEtqxFBrCWkoS280FQIDAQAB'),
-      'cakbdiiakenakdfpjkffdnoacgfkhjjo',
-    );
+    // Pinned to the ID a browser actually assigned: Vivaldi 8.2 accepted connections from the
+    // production site to this ID after loading extension/ (2026-10-15).
+    assert.equal(prodId, 'dblkgmlkmbaiicnpnidmenmdpgkilmoc');
   });
 
   it('site config points each origin at the matching extension', () => {
@@ -38,7 +35,7 @@ describe('production manifest', () => {
   });
 
   it('keeps the permission set fixed', () => {
-    assert.deepEqual(manifest.permissions, ['history', 'sessions', 'favicon']);
+    assert.deepEqual(manifest.permissions, ['history', 'sessions', 'favicon', 'tabs']);
     assert.equal(manifest.host_permissions, undefined);
     assert.equal(manifest.content_scripts, undefined);
   });

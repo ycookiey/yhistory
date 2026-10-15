@@ -60,8 +60,18 @@ describe('handle', () => {
           'sessions.getRecentlyClosed',
           'sessions.getDevices',
           'sessions.restore',
+          'tabs.query',
         ],
-        events: ['history.onVisited', 'history.onVisitRemoved', 'sessions.onChanged'],
+        events: [
+          'history.onVisited',
+          'history.onVisitRemoved',
+          'sessions.onChanged',
+          'tabs.onCreated',
+          'tabs.onUpdated',
+          'tabs.onRemoved',
+          'tabs.onActivated',
+          'tabs.onMoved',
+        ],
       },
     });
   });
@@ -73,6 +83,13 @@ describe('handle', () => {
     assert.deepEqual(res, { ok: true, result: [{ id: '1', url: 'https://example.com/' }] });
     assert.equal(api.calls.length, 1);
     assert.equal(api.calls[0].params, params);
+  });
+
+  it('queries all tabs when no filter is given', async () => {
+    const { api, bridge } = setup();
+    const res = await bridge.handle({ method: 'tabs.query' });
+    assert.deepEqual(res, { ok: true, result: [{ id: 1, url: 'https://example.com/' }] });
+    assert.deepEqual(api.calls, [{ name: 'tabs.query', params: {} }]);
   });
 
   it('restores by session id', async () => {
@@ -165,10 +182,16 @@ describe('ports', () => {
     api.history.onVisited.emit({ id: '2', url: 'https://example.org/' });
     api.history.onVisitRemoved.emit({ allHistory: false, urls: ['https://example.org/'] });
     api.sessions.onChanged.emit();
+    api.tabs.onUpdated.emit(5, { title: 'New' }, { id: 5, title: 'New' });
     assert.deepEqual(port.sent.slice(1), [
-      { event: 'history.onVisited', data: { id: '2', url: 'https://example.org/' } },
-      { event: 'history.onVisitRemoved', data: { allHistory: false, urls: ['https://example.org/'] } },
-      { event: 'sessions.onChanged', data: undefined },
+      { event: 'history.onVisited', data: { id: '2', url: 'https://example.org/' }, args: [{ id: '2', url: 'https://example.org/' }] },
+      {
+        event: 'history.onVisitRemoved',
+        data: { allHistory: false, urls: ['https://example.org/'] },
+        args: [{ allHistory: false, urls: ['https://example.org/'] }],
+      },
+      { event: 'sessions.onChanged', data: undefined, args: [] },
+      { event: 'tabs.onUpdated', data: 5, args: [5, { title: 'New' }, { id: 5, title: 'New' }] },
     ]);
   });
 
