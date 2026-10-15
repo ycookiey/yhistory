@@ -1,0 +1,17 @@
+{
+  "name": "yhistory",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Browser history page served from a website, fed by a small extension.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test --test-timeout=10000 \"test/*.test.mjs\"",
+    "dev": "node scripts/build-dev-extension.mjs && node scripts/serve.mjs",
+    "build:dev-extension": "node scripts/build-dev-extension.mjs",
+    "ext-id": "node scripts/ext-id.mjs"
+  }
+}

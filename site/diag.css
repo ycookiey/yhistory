@@ -1,0 +1,21 @@
+.diag-help { color: var(--text-muted); font-size: 14px; line-height: 1.8; }
+.diag-favicons { display: flex; gap: 10px; align-items: center; margin: 16px 0; }
+.diag-favicons img { width: 24px; height: 24px; background: var(--icon-bg); border-radius: 5px; padding: 3px; }
+.diag-button {
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--hover);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.diag-log {
+  font: 12px/1.6 var(--font-mono);
+  color: var(--text-muted);
+  white-space: pre-wrap;
+  word-break: break-all;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}

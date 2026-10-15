@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>History diagnostics</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/diag.css">
+<script type="module" src="/diag.js"></script>
+</head>
+<body>
+<div class="container">
+  <header class="top">
+    <h1 class="brand">Diagnostics</h1>
+    <nav class="tabs"><a class="tab" href="/">履歴</a></nav>
+  </header>
+  <p class="diag-help">拡張機能との接続を自動で調べ、結果を下の記録に書き足します。調べ終わるまで、最長で約8分かかります。</p>
+  <p class="diag-help">調べている間は、診断のページを1つのウィンドウに表示したままにし、診断のページのほかに開いているyhistoryのタブを閉じてください。別のウィンドウでは普段どおりにページを開き、ブラウザの履歴の画面で履歴を1件消してください。</p>
+  <p class="diag-help">最後の行にdoneと出たら、「記録をコピー」を押して記録を貼り付けてください。</p>
+  <div class="diag-favicons" id="favicons"></div>
+  <p><button id="copy" class="diag-button" type="button">記録をコピー</button></p>
+  <pre id="log" class="diag-log"></pre>
+</div>
+</body>
+</html>
