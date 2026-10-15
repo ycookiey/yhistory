@@ -1,25 +1,35 @@
 import { createClient } from './client.js';
 import { extensionId, faviconUrl } from './config.js';
+import { createIndex } from './search.js';
 
 const PAGE_SIZE = 150;
+const RENDER_STEP = 200;
 const SYNC_LIMIT = 1000;
 const SYNC_OVERLAP_MS = 60_000;
 const TITLE_REFRESH_MS = 3_000;
-const SEARCH_DEBOUNCE_MS = 200;
+const SEARCH_DEBOUNCE_MS = 120;
 const INSTALL_URL = 'https://github.com/ycookiey/yhistory#入れ方';
 
 const $ = (id) => document.getElementById(id);
 const extId = extensionId();
 
 const state = {
-  query: new URLSearchParams(location.search).get('q') ?? '',
-  items: new Map(),
+  query: (new URLSearchParams(location.search).get('q') ?? '').trim(),
+  generation: 0,
+  everConnected: false,
+  searching: false,
+  syncedAt: 0,
+  // paged mode
+  pageItems: new Map(),
   cursor: Date.now(),
   exhausted: false,
   loading: false,
-  syncedAt: 0,
-  generation: 0,
-  everConnected: false,
+  // index mode
+  index: createIndex(),
+  indexReady: false,
+  indexLoading: false,
+  results: [],
+  limit: RENDER_STEP,
 };
 
 // ---- formatting ----
@@ -99,17 +109,27 @@ function showNotice(kind, detail) {
 }
 
 // ---- history view ----
+// Until the whole history is loaded into the local index, the list is paged from the browser's own
+// search (paged mode). Once the index is ready, listing and searching both run locally (index mode).
 
-function merge(list) {
-  for (const item of list) state.items.set(item.id, item);
+const newestFirst = (items) => [...items].sort((a, b) => b.lastVisitTime - a.lastVisitTime);
+
+const currentList = () => (state.indexReady ? state.results : newestFirst(state.pageItems.values()));
+
+function renderStatus() {
+  const status = $('search-status');
+  status.textContent = state.searching ? '検索中…' : '';
+  status.hidden = !state.searching;
 }
 
 function renderHistory() {
+  renderStatus();
   const list = $('history-list');
-  const sorted = [...state.items.values()].sort((a, b) => b.lastVisitTime - a.lastVisitTime);
+  const all = currentList();
+  const shown = state.indexReady ? all.slice(0, state.limit) : all;
   const frag = document.createDocumentFragment();
   let currentDay = null;
-  for (const item of sorted) {
+  for (const item of shown) {
     const start = dayStart(item.lastVisitTime);
     if (start !== currentDay) {
       currentDay = start;
@@ -129,18 +149,45 @@ function renderHistory() {
   list.replaceChildren(frag);
 
   const end = $('history-end');
-  end.hidden = !state.exhausted;
-  end.textContent = sorted.length
+  end.hidden = state.searching || (state.indexReady ? shown.length < all.length : !state.exhausted);
+  end.textContent = all.length
     ? 'これより前の履歴はありません'
     : state.query
       ? '一致する履歴はありません'
       : '履歴はありません';
+
+  if (hasMore() && sentinelVisible()) setTimeout(showMore, 0);
 }
 
-const sentinelVisible = () => $('sentinel').getBoundingClientRect().top < innerHeight + 600;
+const historyVisible = () => !$('history-view').hidden;
+// A hidden element reports a zero rect, so only trust the position while the list is on screen.
+const sentinelVisible = () => historyVisible() && $('sentinel').getBoundingClientRect().top < innerHeight + 600;
+const hasMore = () => (state.indexReady ? state.limit < state.results.length : !state.exhausted);
 
-async function loadMore() {
-  if (state.loading || state.exhausted || !client.connected()) return;
+function showMore() {
+  if (!historyVisible() || !hasMore()) return;
+  if (state.indexReady) {
+    state.limit += RENDER_STEP;
+    renderHistory();
+  } else {
+    loadPage(false);
+  }
+}
+
+// Paged mode: fetches one page from the browser's search. With `reset`, starts over for the current
+// query but keeps the old list on screen until the first page arrives.
+async function loadPage(reset) {
+  if (!client.connected() || state.indexReady) return;
+  if (reset) {
+    state.generation++;
+    state.cursor = Date.now();
+    state.syncedAt = Date.now();
+    state.exhausted = false;
+    state.loading = false;
+    state.searching = true;
+    renderStatus();
+  }
+  if (state.loading || state.exhausted) return;
   const gen = state.generation;
   state.loading = true;
   try {
@@ -150,51 +197,84 @@ async function loadMore() {
       endTime: state.cursor,
       maxResults: PAGE_SIZE,
     });
-    if (gen !== state.generation) return;
-    merge(res);
+    if (gen !== state.generation || state.indexReady) return;
+    if (reset) state.pageItems = new Map();
+    for (const item of res) state.pageItems.set(item.id, item);
     if (res.length < PAGE_SIZE) {
       state.exhausted = true;
     } else {
       const oldest = Math.min(...res.map((i) => i.lastVisitTime));
       state.cursor = oldest < state.cursor ? oldest : state.cursor - 1;
     }
+    state.searching = false;
     renderHistory();
   } finally {
     if (gen === state.generation) state.loading = false;
   }
-  if (gen === state.generation && !state.exhausted && sentinelVisible()) loadMore();
 }
 
-function loadFirst() {
-  state.generation++;
-  state.items.clear();
-  state.cursor = Date.now();
-  state.syncedAt = Date.now();
-  state.exhausted = false;
-  state.loading = false;
+// Index mode: loads every history item once, then answers listing and search locally.
+async function loadIndex() {
+  if (state.indexLoading || state.indexReady || !client.connected()) return;
+  state.indexLoading = true;
+  const startedAt = Date.now();
+  try {
+    const all = await client.call('history.search', { text: '', startTime: 0, maxResults: 0 });
+    state.index.clear();
+    state.index.upsert(all);
+    state.indexReady = true;
+    state.generation++;
+    state.syncedAt = startedAt;
+    refreshResults(false);
+    syncRecent().catch(() => {});
+  } finally {
+    state.indexLoading = false;
+  }
+}
+
+function refreshResults(resetLimit) {
+  state.results = state.index.search(state.query);
+  if (resetLimit) state.limit = RENDER_STEP;
+  state.searching = false;
   renderHistory();
-  $('history-end').hidden = true;
-  return loadMore();
 }
 
-// Fetches pages visited since the last sync. Used after reconnecting and for live updates.
+function applyQuery(query) {
+  state.query = query;
+  if (scrollY > 0) scrollTo({ top: 0 });
+  if (state.indexReady) refreshResults(true);
+  else loadPage(true).catch(() => {});
+}
+
+// Fetches pages visited since the last sync. Used after reconnecting, on return to the tab and
+// shortly after a visit so titles that arrive late are picked up.
 async function syncRecent() {
   if (!client.connected() || !state.syncedAt) return;
   const gen = state.generation;
   const now = Date.now();
   const res = await client.call('history.search', {
-    text: state.query,
+    text: state.indexReady ? '' : state.query,
     startTime: state.syncedAt - SYNC_OVERLAP_MS,
     maxResults: SYNC_LIMIT,
   });
   if (gen !== state.generation) return;
   if (res.length >= SYNC_LIMIT) {
-    loadFirst();
+    if (state.indexReady) {
+      state.indexReady = false;
+      loadIndex().catch(() => {});
+    } else {
+      loadPage(true).catch(() => {});
+    }
     return;
   }
-  merge(res);
   state.syncedAt = now;
-  renderHistory();
+  if (state.indexReady) {
+    state.index.upsert(res);
+    refreshResults(false);
+  } else {
+    for (const item of res) state.pageItems.set(item.id, item);
+    renderHistory();
+  }
 }
 
 let syncTimer = null;
@@ -204,9 +284,18 @@ const scheduleSync = (ms) => {
 };
 
 function removeUrls(urls) {
+  state.index.removeUrls(urls);
   const gone = new Set(urls);
-  for (const [id, item] of state.items) if (gone.has(item.url)) state.items.delete(id);
-  renderHistory();
+  for (const [id, item] of state.pageItems) if (gone.has(item.url)) state.pageItems.delete(id);
+  if (state.indexReady) refreshResults(false);
+  else renderHistory();
+}
+
+function clearAll() {
+  state.index.clear();
+  state.pageItems = new Map();
+  if (state.indexReady) refreshResults(true);
+  else loadPage(true).catch(() => {});
 }
 
 // ---- recently closed view ----
@@ -272,15 +361,21 @@ function applyView() {
 
 // ---- connection ----
 
+let refreshTimer = null;
+
 function onEvent(name, data) {
   if (name === 'history.onVisited') {
-    if (!state.query) {
-      merge([data]);
+    if (state.indexReady) {
+      state.index.upsert([data]);
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => refreshResults(false), 300);
+    } else if (!state.query) {
+      state.pageItems.set(data.id, data);
       renderHistory();
     }
-    scheduleSync(state.query ? 1_000 : TITLE_REFRESH_MS);
+    scheduleSync(TITLE_REFRESH_MS);
   } else if (name === 'history.onVisitRemoved') {
-    if (data?.allHistory) loadFirst();
+    if (data?.allHistory) clearAll();
     else removeUrls(data?.urls ?? []);
   } else if (name === 'sessions.onChanged') {
     if (currentView() === 'closed') loadClosed().catch(() => {});
@@ -292,9 +387,12 @@ function onState(kind, detail) {
     showNotice(null);
     if (!state.everConnected) {
       state.everConnected = true;
-      loadFirst();
+      loadPage(true)
+        .then(() => loadIndex())
+        .catch(() => {});
     } else {
       syncRecent().catch(() => {});
+      if (!state.indexReady) loadIndex().catch(() => {});
     }
     if (currentView() === 'closed') loadClosed().catch(() => {});
   } else if (kind === 'missing') {
@@ -311,15 +409,18 @@ const client = createClient({ extensionId: extId, onEvent, onState });
 const input = $('q');
 input.value = state.query;
 let searchTimer = null;
-input.addEventListener('input', () => {
+const scheduleSearch = () => {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => {
     const q = input.value.trim();
-    if (q === state.query) return;
-    state.query = q;
-    if (client.connected()) loadFirst();
+    if (q !== state.query) applyQuery(q);
   }, SEARCH_DEBOUNCE_MS);
+};
+// While an IME is composing, the text is not final; search once it is committed.
+input.addEventListener('input', (e) => {
+  if (!e.isComposing) scheduleSearch();
 });
+input.addEventListener('compositionend', scheduleSearch);
 
 document.addEventListener('keydown', (e) => {
   if (e.key === '/' && document.activeElement !== input && currentView() === 'history') {
@@ -332,7 +433,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 new IntersectionObserver((entries) => {
-  if (entries.some((e) => e.isIntersecting)) loadMore();
+  if (entries.some((e) => e.isIntersecting)) showMore();
 }, { rootMargin: '600px' }).observe($('sentinel'));
 
 document.addEventListener('visibilitychange', () => {
