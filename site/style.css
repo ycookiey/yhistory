@@ -127,6 +127,7 @@ body {
   letter-spacing: 0.16em;
   color: var(--text-dim);
 }
+.day--section { margin-top: 40px; color: var(--accent); }
 
 .row {
   display: grid;

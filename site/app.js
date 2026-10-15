@@ -29,7 +29,13 @@ const state = {
   indexReady: false,
   indexLoading: false,
   results: [],
+  resultIds: new Set(),
   limit: RENDER_STEP,
+  // reading matches from the fuzzy worker
+  fuzzy: [],
+  fuzzyIds: new Set(),
+  fuzzySeq: 0,
+  fuzzyRunning: false,
 };
 
 // ---- formatting ----
@@ -115,17 +121,34 @@ function showNotice(kind, detail) {
 const newestFirst = (items) => [...items].sort((a, b) => b.lastVisitTime - a.lastVisitTime);
 
 const currentList = () => (state.indexReady ? state.results : newestFirst(state.pageItems.values()));
+// Reading matches from yfuzzy that the substring search missed (e.g. "kuraudo" for クラウド).
+const fuzzyList = () => (state.indexReady && state.query ? newestFirst(state.fuzzy) : []);
 
 function renderStatus() {
+  const busy = state.searching || state.fuzzyRunning;
   const status = $('search-status');
-  status.textContent = state.searching ? '検索中…' : '';
-  status.hidden = !state.searching;
+  status.textContent = busy ? '検索中…' : '';
+  status.hidden = !busy;
+}
+
+function historyRow(item, timeText) {
+  const row = isWebUrl(item.url) ? el('a', 'row') : el('div', 'row');
+  if (row.tagName === 'A') row.href = item.url;
+  row.title = item.url;
+  row.append(
+    el('span', 'row__time', timeText),
+    icon(item.url),
+    el('span', 'row__title', item.title || item.url),
+    el('span', 'row__host', hostOf(item.url)),
+  );
+  return row;
 }
 
 function renderHistory() {
   renderStatus();
   const list = $('history-list');
   const all = currentList();
+  const fuzzy = fuzzyList();
   const shown = state.indexReady ? all.slice(0, state.limit) : all;
   const frag = document.createDocumentFragment();
   let currentDay = null;
@@ -135,22 +158,20 @@ function renderHistory() {
       currentDay = start;
       frag.append(el('h2', 'day', dayLabel(start)));
     }
-    const row = isWebUrl(item.url) ? el('a', 'row') : el('div', 'row');
-    if (row.tagName === 'A') row.href = item.url;
-    row.title = item.url;
-    row.append(
-      el('span', 'row__time', timeFmt.format(item.lastVisitTime)),
-      icon(item.url),
-      el('span', 'row__title', item.title || item.url),
-      el('span', 'row__host', hostOf(item.url)),
-    );
-    frag.append(row);
+    frag.append(historyRow(item, timeFmt.format(item.lastVisitTime)));
+  }
+  const fuzzyShown = shown.length === all.length ? fuzzy.slice(0, Math.max(0, state.limit - all.length)) : [];
+  if (fuzzyShown.length) {
+    frag.append(el('h2', 'day day--section', '読みが一致した履歴'));
+    for (const item of fuzzyShown) frag.append(historyRow(item, shortDateTimeFmt.format(item.lastVisitTime)));
   }
   list.replaceChildren(frag);
 
+  const total = all.length + fuzzy.length;
   const end = $('history-end');
-  end.hidden = state.searching || (state.indexReady ? shown.length < all.length : !state.exhausted);
-  end.textContent = all.length
+  end.hidden =
+    state.searching || state.fuzzyRunning || (state.indexReady ? shown.length + fuzzyShown.length < total : !state.exhausted);
+  end.textContent = total
     ? 'これより前の履歴はありません'
     : state.query
       ? '一致する履歴はありません'
@@ -159,10 +180,23 @@ function renderHistory() {
   if (hasMore() && sentinelVisible()) setTimeout(showMore, 0);
 }
 
+// Batches redraws with a timer rather than requestAnimationFrame, which the browser slows down for
+// windows it considers hidden behind others.
+let renderQueued = false;
+const scheduleRender = () => {
+  if (renderQueued) return;
+  renderQueued = true;
+  setTimeout(() => {
+    renderQueued = false;
+    renderHistory();
+  }, 0);
+};
+
 const historyVisible = () => !$('history-view').hidden;
 // A hidden element reports a zero rect, so only trust the position while the list is on screen.
 const sentinelVisible = () => historyVisible() && $('sentinel').getBoundingClientRect().top < innerHeight + 600;
-const hasMore = () => (state.indexReady ? state.limit < state.results.length : !state.exhausted);
+const hasMore = () =>
+  state.indexReady ? state.limit < state.results.length + state.fuzzy.length : !state.exhausted;
 
 function showMore() {
   if (!historyVisible() || !hasMore()) return;
@@ -222,6 +256,7 @@ async function loadIndex() {
     const all = await client.call('history.search', { text: '', startTime: 0, maxResults: 0 });
     state.index.clear();
     state.index.upsert(all);
+    postFuzzy({ type: 'load', items: state.index.newestFirst().map(slim) });
     state.indexReady = true;
     state.generation++;
     state.syncedAt = startedAt;
@@ -234,9 +269,80 @@ async function loadIndex() {
 
 function refreshResults(resetLimit) {
   state.results = state.index.search(state.query);
+  state.resultIds = state.query ? new Set(state.results.map((item) => item.id)) : new Set();
   if (resetLimit) state.limit = RENDER_STEP;
   state.searching = false;
+  startFuzzy();
   renderHistory();
+}
+
+// ---- reading matches (yfuzzy in a worker) ----
+// yfuzzy matches romaji and kana readings ("kuraudo" → クラウド). It runs in a worker, newest
+// chunks first, and its hits are shown after the substring results.
+
+const FUZZY_MIN_LENGTH = 2;
+const FUZZY_RENDER_INTERVAL_MS = 150;
+
+// Hits arrive once per chunk; redrawing the whole list for each would keep the main thread busy.
+let fuzzyRenderTimer = null;
+function scheduleFuzzyRender() {
+  if (fuzzyRenderTimer) return;
+  fuzzyRenderTimer = setTimeout(() => {
+    fuzzyRenderTimer = null;
+    scheduleRender();
+  }, FUZZY_RENDER_INTERVAL_MS);
+}
+const slim = (item) => ({ id: item.id, title: item.title, url: item.url });
+let fuzzyWorker = null;
+
+function stopFuzzy() {
+  fuzzyWorker = null;
+  state.fuzzyRunning = false;
+  scheduleRender();
+}
+
+try {
+  fuzzyWorker = new Worker('/fuzzy-worker.js');
+  fuzzyWorker.addEventListener('error', stopFuzzy);
+  fuzzyWorker.addEventListener('message', ({ data }) => {
+    if (data.seq !== state.fuzzySeq) return;
+    if (data.type === 'hits') {
+      let added = 0;
+      for (const hit of data.hits) {
+        if (state.resultIds.has(hit.id) || state.fuzzyIds.has(hit.id)) continue;
+        const item = state.index.get(hit.id);
+        if (!item) continue;
+        state.fuzzyIds.add(hit.id);
+        state.fuzzy.push(item);
+        added++;
+      }
+      if (added) scheduleFuzzyRender();
+    } else if (data.type === 'done') {
+      state.fuzzyRunning = false;
+      clearTimeout(fuzzyRenderTimer);
+      fuzzyRenderTimer = null;
+      scheduleRender();
+    }
+  });
+} catch {
+  fuzzyWorker = null;
+}
+
+const postFuzzy = (message) => fuzzyWorker?.postMessage(message);
+
+function startFuzzy() {
+  state.fuzzySeq++;
+  state.fuzzy = [];
+  state.fuzzyIds = new Set();
+  // yfuzzy compares the whole query as one string, so multi-word queries stay substring only.
+  const single = state.query.length >= FUZZY_MIN_LENGTH && !/\s/.test(state.query);
+  state.fuzzyRunning = Boolean(fuzzyWorker && single);
+  if (state.fuzzyRunning) postFuzzy({ type: 'search', seq: state.fuzzySeq, query: state.query });
+}
+
+function indexUpsert(items) {
+  state.index.upsert(items);
+  postFuzzy({ type: 'upsert', items: items.map(slim) });
 }
 
 function applyQuery(query) {
@@ -269,7 +375,7 @@ async function syncRecent() {
   }
   state.syncedAt = now;
   if (state.indexReady) {
-    state.index.upsert(res);
+    indexUpsert(res);
     refreshResults(false);
   } else {
     for (const item of res) state.pageItems.set(item.id, item);
@@ -285,6 +391,7 @@ const scheduleSync = (ms) => {
 
 function removeUrls(urls) {
   state.index.removeUrls(urls);
+  postFuzzy({ type: 'remove', urls });
   const gone = new Set(urls);
   for (const [id, item] of state.pageItems) if (gone.has(item.url)) state.pageItems.delete(id);
   if (state.indexReady) refreshResults(false);
@@ -293,6 +400,7 @@ function removeUrls(urls) {
 
 function clearAll() {
   state.index.clear();
+  postFuzzy({ type: 'load', items: [] });
   state.pageItems = new Map();
   if (state.indexReady) refreshResults(true);
   else loadPage(true).catch(() => {});
@@ -366,7 +474,7 @@ let refreshTimer = null;
 function onEvent(name, data) {
   if (name === 'history.onVisited') {
     if (state.indexReady) {
-      state.index.upsert([data]);
+      indexUpsert([data]);
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => refreshResults(false), 300);
     } else if (!state.query) {

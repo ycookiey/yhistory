@@ -34,6 +34,9 @@ export function createIndex() {
     get size() {
       return items.size;
     },
+    get(id) {
+      return items.get(id);
+    },
     upsert(list) {
       for (const item of list) {
         items.set(item.id, item);
