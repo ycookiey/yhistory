@@ -43,7 +43,8 @@ const state = {
 const timeFmt = new Intl.DateTimeFormat('ja-JP', { hour: '2-digit', minute: '2-digit' });
 const dateFmt = new Intl.DateTimeFormat('ja-JP', { month: 'long', day: 'numeric', weekday: 'short' });
 const yearDateFmt = new Intl.DateTimeFormat('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' });
-const shortDateTimeFmt = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const dayMonthFmt = new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric' });
+const shortDateTimeFmt =new Intl.DateTimeFormat('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 const dayStart = (t) => {
   const d = new Date(t);
@@ -131,17 +132,106 @@ function renderStatus() {
   status.hidden = !busy;
 }
 
-function historyRow(item, timeText) {
-  const row = isWebUrl(item.url) ? el('a', 'row') : el('div', 'row');
-  if (row.tagName === 'A') row.href = item.url;
+// `time` is the time column's content: a string, or an element for the stacked date and time.
+// The title is the link; CSS stretches its hit area over the row so the count button stays valid HTML.
+function historyRow(group, time) {
+  const { item, items } = group;
+  const row = el('div', 'row');
   row.title = item.url;
-  row.append(
-    el('span', 'row__time', timeText),
-    icon(item.url),
-    el('span', 'row__title', item.title || item.url),
-    el('span', 'row__host', hostOf(item.url)),
-  );
+  const timeCell = el('span', 'row__time');
+  timeCell.append(time);
+  let titleCell;
+  if (isWebUrl(item.url)) {
+    titleCell = el('a', 'row__title row__link', item.title || item.url);
+    titleCell.href = item.url;
+    row.classList.add('row--link');
+  } else {
+    titleCell = el('span', 'row__title', item.title || item.url);
+  }
+  let countCell;
+  if (items.length > 1) {
+    countCell = el('button', 'row__count', `${items.length}件 ›`);
+    countCell.type = 'button';
+    countCell.setAttribute('aria-expanded', 'false');
+    countCell.setAttribute('aria-label', `同じ題名の履歴${items.length}件を表示`);
+    countCell.addEventListener('click', (e) => {
+      e.preventDefault();
+      toggleGroup(countCell, items);
+    });
+  } else {
+    countCell = el('span', '');
+  }
+  row.append(timeCell, icon(item.url), titleCell, countCell, el('span', 'row__host', hostOf(item.url)));
   return row;
+}
+
+// ---- grouped pages popover ----
+
+function pathOf(url) {
+  try {
+    const u = new URL(url);
+    return decodeURI(u.pathname + u.search + u.hash);
+  } catch {
+    return url;
+  }
+}
+
+let openGroup = null; // { button, pop }
+
+function closeGroup() {
+  if (!openGroup) return;
+  openGroup.button.setAttribute('aria-expanded', 'false');
+  openGroup.pop.remove();
+  openGroup = null;
+}
+
+// Lists every page collapsed into a row, right under its count button, without moving the list.
+function toggleGroup(button, items) {
+  const wasOpen = openGroup?.button === button;
+  closeGroup();
+  if (wasOpen) return;
+  const pop = el('div', 'pop');
+  pop.setAttribute('role', 'dialog');
+  for (const item of items) {
+    const link = isWebUrl(item.url) ? el('a', 'pop__item') : el('div', 'pop__item');
+    if (link.tagName === 'A') link.href = item.url;
+    link.title = item.url;
+    link.append(el('span', 'pop__time', shortDateTimeFmt.format(item.lastVisitTime)), el('span', 'pop__path', pathOf(item.url)));
+    pop.append(link);
+  }
+  document.body.append(pop);
+  const rect = button.getBoundingClientRect();
+  const left = Math.max(16, Math.min(rect.right - pop.offsetWidth, innerWidth - 16 - pop.offsetWidth));
+  pop.style.left = `${left + scrollX}px`;
+  pop.style.top = `${rect.bottom + scrollY + 6}px`;
+  button.setAttribute('aria-expanded', 'true');
+  openGroup = { button, pop };
+}
+
+document.addEventListener('click', (e) => {
+  if (openGroup && !openGroup.pop.contains(e.target) && !openGroup.button.contains(e.target)) closeGroup();
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeGroup();
+});
+
+function stackedTime(t) {
+  const cell = el('span', 'row__stack');
+  cell.append(el('span', '', dayMonthFmt.format(t)), el('span', '', timeFmt.format(t)));
+  return cell;
+}
+
+// Collapses pages that share a site and a title (e.g. the same page with different query
+// parameters) into the newest one, keeping first-seen order.
+function groupByTitle(items) {
+  const groups = new Map();
+  for (const item of items) {
+    const key = `${hostOf(item.url)}\n${item.title || item.url}`;
+    const group = groups.get(key);
+    if (group) group.items.push(item);
+    else groups.set(key, { item, items: [item] });
+  }
+  return [...groups.values()];
 }
 
 function renderHistory() {
@@ -151,19 +241,24 @@ function renderHistory() {
   const fuzzy = fuzzyList();
   const shown = state.indexReady ? all.slice(0, state.limit) : all;
   const frag = document.createDocumentFragment();
-  let currentDay = null;
+  const days = new Map();
   for (const item of shown) {
     const start = dayStart(item.lastVisitTime);
-    if (start !== currentDay) {
-      currentDay = start;
-      frag.append(el('h2', 'day', dayLabel(start)));
+    if (!days.has(start)) days.set(start, []);
+    days.get(start).push(item);
+  }
+  for (const [start, items] of days) {
+    frag.append(el('h2', 'day', dayLabel(start)));
+    for (const group of groupByTitle(items)) {
+      frag.append(historyRow(group, timeFmt.format(group.item.lastVisitTime)));
     }
-    frag.append(historyRow(item, timeFmt.format(item.lastVisitTime)));
   }
   const fuzzyShown = shown.length === all.length ? fuzzy.slice(0, Math.max(0, state.limit - all.length)) : [];
   if (fuzzyShown.length) {
     frag.append(el('h2', 'day day--section', '読みが一致した履歴'));
-    for (const item of fuzzyShown) frag.append(historyRow(item, shortDateTimeFmt.format(item.lastVisitTime)));
+    for (const group of groupByTitle(fuzzyShown)) {
+      frag.append(historyRow(group, stackedTime(group.item.lastVisitTime)));
+    }
   }
   list.replaceChildren(frag);
 
@@ -346,6 +441,7 @@ function indexUpsert(items) {
 }
 
 function applyQuery(query) {
+  closeGroup();
   state.query = query;
   if (scrollY > 0) scrollTo({ top: 0 });
   if (state.indexReady) refreshResults(true);
@@ -457,6 +553,7 @@ async function loadClosed() {
 const currentView = () => (location.hash === '#closed' ? 'closed' : 'history');
 
 function applyView() {
+  closeGroup();
   const view = currentView();
   $('history-view').hidden = view !== 'history';
   $('closed-view').hidden = view !== 'closed';
