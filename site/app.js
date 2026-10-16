@@ -429,9 +429,7 @@ function startFuzzy() {
   state.fuzzySeq++;
   state.fuzzy = [];
   state.fuzzyIds = new Set();
-  // yfuzzy compares the whole query as one string, so multi-word queries stay substring only.
-  const single = state.query.length >= FUZZY_MIN_LENGTH && !/\s/.test(state.query);
-  state.fuzzyRunning = Boolean(fuzzyWorker && single);
+  state.fuzzyRunning = Boolean(fuzzyWorker && state.query.length >= FUZZY_MIN_LENGTH);
   if (state.fuzzyRunning) postFuzzy({ type: 'search', seq: state.fuzzySeq, query: state.query });
 }
 

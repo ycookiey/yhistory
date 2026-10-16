@@ -2,8 +2,11 @@
 // A classic script (not a module) so the worker can load it next to yfuzzy.min.js with importScripts.
 /* exported createFuzzyCore */
 
-// Only tier 1 hits whose match is one contiguous range are kept: on long titles, tier 2 and the
-// initials form of tier 1 (each word's first letter) match unrelated pages far more often than not.
+// Only tier 1 hits whose match is at the start, at a word start or inside the text are kept: on long
+// titles, tier 2 and initials matches (each word's first letter) hit unrelated pages far more often
+// than not. Needs yfuzzy 0.5.0 or later for `kind`.
+const KEPT_KINDS = new Set(['prefix', 'word', 'inner']);
+
 function createFuzzyCore(yfuzzy, { chunkSize = 2000 } = {}) {
   const getText = (item) => item.title || item.url || '';
   let base = []; // newest first, as loaded
@@ -11,10 +14,9 @@ function createFuzzyCore(yfuzzy, { chunkSize = 2000 } = {}) {
   let extra = new Map(); // id -> item added or changed after load
   let hidden = new Set(); // ids in `base` that were removed or replaced by `extra`
 
-  const contiguous = (hit) => hit.tier === 1 && hit.matches?.length === 1;
+  const kept = (hit) => hit.tier === 1 && KEPT_KINDS.has(hit.kind);
   const toHit = (hit) => ({ id: hit.item.id, score: hit.score });
-  const searchIndex = (index, query) =>
-    index.search(query, { maxTier: 1, includeMatches: true }).filter(contiguous);
+  const searchIndex = (index, query) => index.search(query, { maxTier: 1 }).filter(kept);
 
   function chunk(n) {
     chunks[n] ??= yfuzzy.createIndex(base.slice(n * chunkSize, (n + 1) * chunkSize), { getText });

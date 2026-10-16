@@ -102,7 +102,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## yfuzzy
 
-`site/yfuzzy.min.js` is the browser bundle of @ycookiey/yfuzzy 0.4.1 (https://github.com/ycookiey/yfuzzy), distributed under the MIT License. The bundle includes WanaKana and a romaji table derived from Mozc; their notices follow the yfuzzy license.
+`site/yfuzzy.min.js` is the browser bundle of @ycookiey/yfuzzy 0.5.0 (https://github.com/ycookiey/yfuzzy), distributed under the MIT License. The bundle includes WanaKana and a romaji table derived from Mozc; their notices follow the yfuzzy license.
 
 ```
 MIT License

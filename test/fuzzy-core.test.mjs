@@ -32,10 +32,31 @@ describe('createFuzzyCore', () => {
 
   it('drops initials-style matches that yfuzzy itself returns', () => {
     const raw = yfuzzy.search('kuraudo', [INITIALS], { getText: (x) => x.title || x.url, maxTier: 1 });
-    assert.equal(raw.length, 1, 'precondition: yfuzzy matches the title by initials');
+    // Array.from builds the array in this realm; arrays made inside the vm context fail deepEqual.
+    assert.deepEqual(
+      Array.from(raw, (hit) => hit.kind),
+      ['initials'],
+      'precondition: yfuzzy matches the title by initials',
+    );
     const core = createFuzzyCore(yfuzzy);
     core.load([INITIALS]);
     assert.deepEqual(ids(core, 'kuraudo'), []);
+  });
+
+  it('matches long vowels typed as doubled vowels or hyphens', () => {
+    const core = createFuzzyCore(yfuzzy);
+    core.load(items);
+    assert.deepEqual(ids(core, 'intaan'), ['b']);
+    assert.deepEqual(ids(core, 'inta-n'), ['b']);
+  });
+
+  it('requires every word of a multi-word query', () => {
+    const core = createFuzzyCore(yfuzzy);
+    core.load([
+      { id: 'both', title: 'クラウド サーバー 一覧', url: 'https://example.com/1' },
+      { id: 'one', title: 'クラウド 設定', url: 'https://example.com/2' },
+    ]);
+    assert.deepEqual(ids(core, 'kuraudo saabaa'), ['both']);
   });
 
   it('yields one step per chunk so a caller can stop in between', () => {
