@@ -12,6 +12,8 @@
 4. 読み込んだ拡張機能のIDが`dblkgmlkmbaiicnpnidmenmdpgkilmoc`になっていることを確かめる。IDは`manifest.json`の`key`で決まり、どのPCでも同じになる。
 5. `https://history.ycookiey.com`を開く。
 
+拡張機能は、最近閉じたタブの題名とURLを読むためにタブの権限を使う。開いているタブの題名とURLも読める。
+
 ## Ctrl+Hで開く
 
 - Chrome: 拡張機能を入れると、Ctrl+Hで`https://history.ycookiey.com`が開く。
@@ -38,4 +40,4 @@ npm test
 
 ## License
 
-MIT。同梱のフォントのライセンスは`THIRD_PARTY_NOTICES.md`にある。
+MIT。同梱のフォントとライブラリのライセンスは`THIRD_PARTY_NOTICES.md`にある。
